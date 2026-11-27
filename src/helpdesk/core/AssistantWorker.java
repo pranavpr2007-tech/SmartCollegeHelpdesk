@@ -2,6 +2,8 @@ package helpdesk.core;
 
 import helpdesk.model.Request;
 
+import java.util.concurrent.ThreadLocalRandom;
+
 /**
  * The single assistant worker thread for the Smart College Helpdesk simulation.
  *
@@ -48,9 +50,24 @@ public final class AssistantWorker implements Runnable {
                     break; // null == shutdown permit was consumed
                 }
 
-                // Block here while the StudentWorker simulates service work.
-                // The student calls request.markCompleted() when done, which
-                // counts down completedSignal and unblocks this thread.
+                // Read the current service duration from the controller each time
+                // a new student is served, with ±25% natural variation.
+                int baseMs = controller.getServiceDurationMillis();
+                double factor = 0.75 + (ThreadLocalRandom.current().nextDouble() * 0.50);
+                long actualDurationMs = Math.max(100L, Math.round(baseMs * factor));
+
+                controller.publishEvent(UiEvent.info(String.format(
+                        "WORKING  → serving %s [%s] (est. %.1fs)",
+                        req.getStudentName(), req.getStudentId(), actualDurationMs / 1000.0)));
+
+                Thread.sleep(actualDurationMs);
+
+                if (controller.getCurrentRequest() == req) {
+                    controller.completeCurrentRequest();
+                }
+                req.markCompleted();
+
+                // Ensure StudentWorker finishes cleanly if it also has work to do.
                 req.awaitCompleted();
 
             } catch (InterruptedException e) {

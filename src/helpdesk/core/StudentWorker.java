@@ -89,28 +89,27 @@ public final class StudentWorker implements Runnable {
                 request.getRequestType()));
 
         // 5. Simulate the actual work at the desk ----------------------------
-        try {
-            Thread.sleep(simulatedServiceDurationMillis);
-        } catch (InterruptedException e) {
-            // Restore the interrupt flag and exit without completing the request.
-            // The request remains in SERVING state; the assistant will be stuck
-            // on awaitCompleted() — in production, add a timeout or cleanup path.
-            Thread.currentThread().interrupt();
-            return;
-        }
+        if (simulatedServiceDurationMillis > 0) {
+            try {
+                Thread.sleep(simulatedServiceDurationMillis);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
 
-        // 6. Complete the controller's serving slot --------------------------
-        //    Guard with an identity check: in a well-behaved simulation only
-        //    this student's request will be current, but the guard prevents
-        //    spurious double-completion in edge cases (e.g. late interrupts).
-        if (controller.getCurrentRequest() == request) {
-            controller.completeCurrentRequest();
-        }
+            // 6. Complete the controller's serving slot --------------------------
+            if (controller.getCurrentRequest() == request) {
+                controller.completeCurrentRequest();
+            }
 
-        // 7. Count down completedSignal → unblocks the AssistantWorker -------
-        //    Must be called AFTER completeCurrentRequest() so the assistant's
-        //    next takeNextRequest() cannot start until the slot is cleared.
-        request.markCompleted();
+            // 7. Count down completedSignal → unblocks the AssistantWorker -------
+            request.markCompleted();
+        } else {
+            // Service duration is driven by AssistantWorker; wait until it finishes.
+            if (!request.awaitCompleted() || !controller.isRunning()) {
+                return;
+            }
+        }
 
         // 8. Notify the UI ---------------------------------------------------
         controller.publishEvent(UiEvent.serviceCompleted(

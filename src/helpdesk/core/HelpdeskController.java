@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -101,6 +102,9 @@ public final class HelpdeskController {
 
     /** Human-readable assistant state: {@code "SLEEPING"}, {@code "IDLE"}, or {@code "SERVING"}. */
     private volatile String assistantStatus = "SLEEPING";
+
+    /** Configurable base service duration in milliseconds (500–5000 ms). */
+    private volatile int serviceDurationMillis = 2000;
 
     // -------------------------------------------------------------------------
     // Counters
@@ -359,5 +363,54 @@ public final class HelpdeskController {
      */
     public boolean isRunning() {
         return running;
+    }
+
+    /**
+     * Returns the currently configured base service duration in milliseconds.
+     *
+     * @return service duration in milliseconds (between 500 and 5000)
+     */
+    public int getServiceDurationMillis() {
+        return serviceDurationMillis;
+    }
+
+    /**
+     * Updates the base service duration in milliseconds. Takes effect for the
+     * next student served, without interrupting any service currently in progress.
+     *
+     * @param serviceDurationMillis desired duration in milliseconds (clamped to 500..5000)
+     */
+    public void setServiceDurationMillis(int serviceDurationMillis) {
+        this.serviceDurationMillis = Math.max(500, Math.min(5000, serviceDurationMillis));
+    }
+
+    /**
+     * Spawns a burst of {@code count} student arrivals on a background daemon
+     * thread, waiting a random 400–800 ms between consecutive spawns so the Swing
+     * EDT is never blocked and arrivals feel like a natural rush.
+     *
+     * @param count       number of students to spawn
+     * @param spawnAction action that creates and starts one student thread
+     */
+    public void generateBurst(int count, Runnable spawnAction) {
+        Thread burstThread = new Thread(() -> {
+            for (int i = 0; i < count; i++) {
+                if (!running) {
+                    break;
+                }
+                spawnAction.run();
+                if (i < count - 1) {
+                    int delayMs = 400 + ThreadLocalRandom.current().nextInt(401);
+                    try {
+                        Thread.sleep(delayMs);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }, "BurstArrivalThread");
+        burstThread.setDaemon(true);
+        burstThread.start();
     }
 }
