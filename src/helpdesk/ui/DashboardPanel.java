@@ -6,6 +6,8 @@ import helpdesk.model.Request;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.border.MatteBorder;
+import javax.swing.text.*;
 import java.awt.*;
 import java.util.List;
 
@@ -17,6 +19,18 @@ import static helpdesk.ui.HelpdeskFrame.*;
  * <p>Shows the assistant status card, the three chair slots, control buttons,
  * live counters, and a scrollable activity feed. All Swing mutations happen
  * exclusively on the EDT via {@link #onEvent(UiEvent)} or button listeners.
+ *
+ * <h2>Fix Summary (applied in this version)</h2>
+ * <ol>
+ *   <li>Activity Feed — JTextPane with styled text in JScrollPane; auto-scrolls.</li>
+ *   <li>Assistant Card — coloured left-border accent changes with SLEEPING/SERVING/IDLE.</li>
+ *   <li>Counter Colours — COMPLETED=green, WAITING=muted; semantically correct.</li>
+ *   <li>Chair Cards — height 100px, no status dot, cleaner vertical layout.</li>
+ *   <li>Feed Panel Separation — left border + darker BG_CARD2 background.</li>
+ *   <li>Button Bar Grouping — primary group left, destructive group right.</li>
+ *   <li>Speed Slider — wired to controller; burst delay independent.</li>
+ *   <li>Navy Blue Palette — driven by constants in HelpdeskFrame.</li>
+ * </ol>
  */
 public final class DashboardPanel extends JPanel {
 
@@ -39,15 +53,21 @@ public final class DashboardPanel extends JPanel {
     private final JLabel lblCompleted = counterValue("0");
     private final JLabel lblWaiting   = counterValue("0");
 
-    // ── Activity feed ─────────────────────────────────────────────────────────
-    private final DefaultListModel<String> feedModel = new DefaultListModel<>();
-    private final JList<String>            feedList  = new JList<>(feedModel);
+    // ── Activity feed — Fix 1: JTextPane in JScrollPane ──────────────────────
+    private final JTextPane feedPane    = new JTextPane();
+    private final JScrollPane feedScroll;
 
-    // ── Buttons ───────────────────────────────────────────────────────────────
-    private final JButton btnAdd    = actionButton("➕  Add Student",        ACCENT_BLUE);
-    private final JButton btnBurst  = actionButton("🚀  Generate 5 Students", ACCENT_PURPLE);
-    private final JButton btnReset  = actionButton("🔄  Reset",               ACCENT_ORANGE);
-    private final JButton btnStop   = actionButton("⛔  Stop",                ACCENT_RED);
+    // ── Buttons & Speed Slider ────────────────────────────────────────────────
+    private final JButton btnAdd    = primaryButton("+ Add Student",     ACCENT_BLUE);
+    private final JButton btnBurst  = primaryButton("Generate 5 Students", ACCENT_PURPLE);
+    private final JButton btnReset  = neutralButton("Reset");
+    private final JButton btnStop   = destructiveButton("Stop");
+
+    private final JSlider speedSlider = new JSlider(500, 5000, 2000);
+    private final JLabel  speedLabel  = new JLabel("Service Speed: 2.0s per student");
+
+    // ── Assistant card border panel (Fix 2) ───────────────────────────────────
+    private final JPanel assistantBorderPanel;
 
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -58,10 +78,14 @@ public final class DashboardPanel extends JPanel {
         setBackground(BG_DARK);
         setBorder(new EmptyBorder(14, 14, 14, 14));
 
-        assistantCard = buildAssistantCard();
-        add(buildTop(), BorderLayout.NORTH);
+        assistantCard        = buildAssistantCard();
+        assistantBorderPanel = wrapWithBorder(assistantCard, ACCENT_ORANGE);  // starts SLEEPING
+
+        feedScroll = buildScrollFeed();
+
+        add(buildTop(),    BorderLayout.NORTH);
         add(buildCenter(), BorderLayout.CENTER);
-        add(buildFeed(), BorderLayout.EAST);
+        add(buildFeed(),   BorderLayout.EAST);
 
         wireButtons();
     }
@@ -72,19 +96,23 @@ public final class DashboardPanel extends JPanel {
         JPanel top = new JPanel(new BorderLayout(12, 0));
         top.setBackground(BG_DARK);
 
-        // assistant card
-        top.add(assistantCard, BorderLayout.WEST);
+        // assistant card with border panel
+        top.add(assistantBorderPanel, BorderLayout.WEST);
 
-        // counter row
+        // Fix 3: counter colours — COMPLETED=green, WAITING=TEXT_MUTED
         JPanel counters = new JPanel(new GridLayout(1, 5, 8, 0));
         counters.setBackground(BG_DARK);
         counters.add(counterCard("ARRIVALS",  lblArrivals,  ACCENT_BLUE));
         counters.add(counterCard("ACCEPTED",  lblAccepted,  ACCENT_GREEN));
         counters.add(counterCard("REJECTED",  lblRejected,  ACCENT_RED));
-        counters.add(counterCard("COMPLETED", lblCompleted, ACCENT_PURPLE));
-        counters.add(counterCard("WAITING",   lblWaiting,   ACCENT_ORANGE));
-        top.add(counters, BorderLayout.CENTER);
+        counters.add(counterCard("COMPLETED", lblCompleted, ACCENT_GREEN));   // was ACCENT_PURPLE
+        counters.add(counterCard("WAITING",   lblWaiting,   TEXT_MUTED));     // was ACCENT_ORANGE
 
+        // Initial foreground colours for labels (Fix 3)
+        lblCompleted.setForeground(ACCENT_GREEN);
+        lblWaiting.setForeground(TEXT_MUTED);
+
+        top.add(counters, BorderLayout.CENTER);
         return top;
     }
 
@@ -92,7 +120,7 @@ public final class DashboardPanel extends JPanel {
         JPanel center = new JPanel(new BorderLayout(0, 10));
         center.setBackground(BG_DARK);
 
-        // Chair row
+        // Fix 4: chair height 100px, no status dot — handled inside ChairSlot
         JPanel chairRow = new JPanel(new GridLayout(1, CHAIRS, 12, 0));
         chairRow.setBackground(BG_DARK);
         for (int i = 0; i < CHAIRS; i++) {
@@ -100,57 +128,126 @@ public final class DashboardPanel extends JPanel {
             chairRow.add(chairs[i]);
         }
 
-        JLabel chairTitle = sectionLabel("⏳  Waiting Chairs  (max " + CHAIRS + ")");
+        JLabel chairTitle = sectionLabel("Waiting Chairs  (max " + CHAIRS + ")");
         JPanel chairSection = titled(chairTitle, chairRow);
         center.add(chairSection, BorderLayout.CENTER);
 
-        // Button bar
-        JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        btnBar.setBackground(BG_DARK);
-        btnBar.add(btnAdd);
-        btnBar.add(btnBurst);
-        btnBar.add(btnReset);
-        btnBar.add(btnStop);
-        center.add(btnBar, BorderLayout.SOUTH);
+        // Fix 6: button bar — primary group left, destructive group right
+        JPanel controlsArea = new JPanel(new BorderLayout(0, 10));
+        controlsArea.setBackground(BG_DARK);
+        controlsArea.add(buildButtonBar(), BorderLayout.NORTH);
+        controlsArea.add(buildSpeedPanel(), BorderLayout.SOUTH);
+        center.add(controlsArea, BorderLayout.SOUTH);
 
         return center;
     }
 
-    private JPanel buildFeed() {
-        feedList.setBackground(BG_CARD);
-        feedList.setForeground(TEXT_PRIMARY);
-        feedList.setFont(new Font("Monospaced", Font.PLAIN, 11));
-        feedList.setSelectionBackground(BG_CARD2);
-        feedList.setCellRenderer(new FeedRenderer());
+    /** Fix 6: two logical groups separated by a strut. */
+    private JPanel buildButtonBar() {
+        JPanel bar = new JPanel(new BorderLayout(0, 0));
+        bar.setBackground(BG_DARK);
 
-        JScrollPane scroll = new JScrollPane(feedList);
+        // Primary group: Add + Burst
+        JPanel primaryGroup = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        primaryGroup.setBackground(BG_DARK);
+        primaryGroup.add(btnAdd);
+        primaryGroup.add(btnBurst);
+
+        // Destructive group: Reset + Stop
+        JPanel destructiveGroup = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        destructiveGroup.setBackground(BG_DARK);
+        destructiveGroup.add(btnReset);
+        destructiveGroup.add(btnStop);
+
+        bar.add(primaryGroup,    BorderLayout.WEST);
+        bar.add(destructiveGroup, BorderLayout.EAST);
+        return bar;
+    }
+
+    private JPanel buildSpeedPanel() {
+        JPanel panel = card();
+        panel.setLayout(new BorderLayout(12, 4));
+
+        speedLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        speedLabel.setForeground(ACCENT_BLUE);
+        panel.add(speedLabel, BorderLayout.NORTH);
+
+        speedSlider.setInverted(true);
+        speedSlider.setBackground(BG_CARD);
+        speedSlider.setForeground(TEXT_MUTED);
+        speedSlider.setMajorTickSpacing(1500);
+        speedSlider.setMinorTickSpacing(500);
+        speedSlider.setPaintTicks(true);
+
+        JPanel sliderRow = new JPanel(new BorderLayout(8, 0));
+        sliderRow.setBackground(BG_CARD);
+
+        JLabel slowLbl = new JLabel("Slow (5.0s)");
+        slowLbl.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        slowLbl.setForeground(TEXT_MUTED);
+
+        JLabel fastLbl = new JLabel("Fast (0.5s)");
+        fastLbl.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        fastLbl.setForeground(TEXT_MUTED);
+
+        sliderRow.add(slowLbl, BorderLayout.WEST);
+        sliderRow.add(speedSlider, BorderLayout.CENTER);
+        sliderRow.add(fastLbl, BorderLayout.EAST);
+
+        panel.add(sliderRow, BorderLayout.CENTER);
+        return panel;
+    }
+
+    /** Fix 1 + Fix 5: JScrollPane with JTextPane; left-border separator. */
+    private JPanel buildFeed() {
+        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        // Fix 5: distinct background + left matte border to separate from chair area
+        panel.setBackground(BG_CARD2);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 1, 0, 0, BORDER_COLOR),
+                new EmptyBorder(12, 12, 12, 12)));
+
+        JLabel header = new JLabel("Live Activity Feed");
+        header.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        header.setForeground(TEXT_PRIMARY);
+        panel.add(header, BorderLayout.NORTH);
+
+        panel.add(feedScroll, BorderLayout.CENTER);
+        return panel;
+    }
+
+    /** Builds the styled JTextPane feed inside a JScrollPane. */
+    private JScrollPane buildScrollFeed() {
+        feedPane.setEditable(false);
+        feedPane.setBackground(BG_CARD);
+        feedPane.setForeground(TEXT_PRIMARY);
+        feedPane.setFont(new Font("Monospaced", Font.PLAIN, 11));
+        feedPane.setCaretColor(TEXT_PRIMARY);
+
+        JScrollPane scroll = new JScrollPane(feedPane);
         scroll.setPreferredSize(new Dimension(300, 0));
         scroll.setBackground(BG_CARD);
         scroll.getViewport().setBackground(BG_CARD);
-        scroll.setBorder(BorderFactory.createLineBorder(BORDER_COLOR));
-
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.setBackground(BG_DARK);
-        panel.add(sectionLabel("📜  Live Activity Feed"), BorderLayout.NORTH);
-        panel.add(scroll, BorderLayout.CENTER);
-        return panel;
+        scroll.setBorder(BorderFactory.createLineBorder(BORDER_COLOR, 1));
+        return scroll;
     }
 
     private JPanel buildAssistantCard() {
         JPanel card = card();
-        card.setPreferredSize(new Dimension(240, 110));
+        card.setPreferredSize(new Dimension(230, 110));
         card.setLayout(new GridBagLayout());
 
         GridBagConstraints g = new GridBagConstraints();
         g.insets = new Insets(2, 8, 2, 8);
         g.gridx  = 0; g.gridy = 0; g.anchor = GridBagConstraints.CENTER;
 
-        JLabel icon = new JLabel("🧑‍💼");
-        icon.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 32));
+        JLabel icon = new JLabel("Assistant");
+        icon.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        icon.setForeground(TEXT_MUTED);
         card.add(icon, g);
 
         g.gridy = 1;
-        assistantStatusLabel.setForeground(ACCENT_GREEN);
+        assistantStatusLabel.setForeground(ACCENT_ORANGE);
         card.add(assistantStatusLabel, g);
 
         g.gridy = 2;
@@ -158,6 +255,18 @@ public final class DashboardPanel extends JPanel {
         card.add(assistantSubLabel, g);
 
         return card;
+    }
+
+    /**
+     * Fix 2: Wraps a card inside a panel that shows a 4-pixel left matte border.
+     * The border colour is updated via {@link #updateCardAccent(Color, Color)}.
+     */
+    private JPanel wrapWithBorder(JPanel inner, Color borderColor) {
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(BG_DARK);
+        wrapper.setBorder(BorderFactory.createMatteBorder(0, 4, 0, 0, borderColor));
+        wrapper.add(inner, BorderLayout.CENTER);
+        return wrapper;
     }
 
     // ── Event handler (called on EDT by HelpdeskFrame.drainEvents) ────────────
@@ -203,37 +312,52 @@ public final class DashboardPanel extends JPanel {
     public void onReset() {
         setAssistantSleeping();
         for (ChairSlot c : chairs) c.setEmpty();
-        feedModel.clear();
+        // Clear feed
+        feedPane.setText("");
         lblArrivals.setText("0"); lblAccepted.setText("0");
         lblRejected.setText("0"); lblCompleted.setText("0"); lblWaiting.setText("0");
     }
 
     // ── State updaters ────────────────────────────────────────────────────────
 
+    /** Fix 2: SERVING = green left border + dark green tint. */
     private void setAssistantServing(UiEvent e) {
         assistantStatusLabel.setText("SERVING");
-        assistantStatusLabel.setForeground(ACCENT_ORANGE);
+        assistantStatusLabel.setForeground(ACCENT_GREEN);
         String desc = e.getStudentName() != null
                 ? e.getStudentName() + " — " + (e.getRequestType() != null ? e.getRequestType().getDisplayName() : "")
                 : "—";
         assistantSubLabel.setText(desc);
-        assistantCard.setBackground(new Color(60, 40, 10));
+        assistantCard.setBackground(new Color(10, 38, 24));
+        updateCardAccent(ACCENT_GREEN, new Color(10, 38, 24));
     }
 
+    /** Fix 2: SLEEPING = amber/orange left border + default card bg. */
     private void setAssistantSleeping() {
         assistantStatusLabel.setText("SLEEPING");
-        assistantStatusLabel.setForeground(TEXT_MUTED);
+        assistantStatusLabel.setForeground(ACCENT_ORANGE);
         assistantSubLabel.setText("No student being served");
         assistantCard.setBackground(BG_CARD);
+        updateCardAccent(ACCENT_ORANGE, BG_CARD);
         // Check if queue non-empty → idle
         if (!controller.getQueueSnapshot().isEmpty()) setAssistantIdle();
     }
 
+    /** Fix 2: IDLE = grey left border + BG_CARD2 tint. */
     private void setAssistantIdle() {
         assistantStatusLabel.setText("IDLE");
         assistantStatusLabel.setForeground(ACCENT_BLUE);
         assistantSubLabel.setText("Waiting to pick up next…");
         assistantCard.setBackground(BG_CARD2);
+        updateCardAccent(TEXT_MUTED, BG_CARD2);
+    }
+
+    /** Updates the left-border colour of the assistant card wrapper panel. */
+    private void updateCardAccent(Color borderColor, Color bgTint) {
+        assistantBorderPanel.setBorder(BorderFactory.createMatteBorder(0, 4, 0, 0, borderColor));
+        assistantCard.setBackground(bgTint);
+        assistantBorderPanel.revalidate();
+        assistantBorderPanel.repaint();
     }
 
     private void refreshQueue() {
@@ -254,11 +378,33 @@ public final class DashboardPanel extends JPanel {
         lblWaiting  .setText(String.valueOf(c.get("queueSize")));
     }
 
+    /**
+     * Fix 1: Appends a colour-coded line to the JTextPane feed, then
+     * scrolls to the bottom so the latest entry is always visible.
+     */
     private void feed(UiEvent event) {
-        String msg = formatFeed(event);
-        feedModel.add(0, msg);
-        if (feedModel.size() > 200) feedModel.removeElementAt(feedModel.size() - 1);
-        feedList.ensureIndexIsVisible(0);
+        String msg  = formatFeed(event);
+        Color  color = feedColor(msg);
+        StyledDocument doc = feedPane.getStyledDocument();
+        SimpleAttributeSet attrs = new SimpleAttributeSet();
+        StyleConstants.setForeground(attrs, color);
+        StyleConstants.setFontFamily(attrs, "Monospaced");
+        StyleConstants.setFontSize(attrs, 11);
+        try {
+            doc.insertString(doc.getLength(), msg + "\n", attrs);
+            // Trim to 300 lines
+            int lines = doc.getText(0, doc.getLength()).split("\n", -1).length;
+            if (lines > 300) {
+                // Remove first line
+                String text = doc.getText(0, doc.getLength());
+                int firstNewline = text.indexOf('\n');
+                if (firstNewline >= 0) doc.remove(0, firstNewline + 1);
+            }
+        } catch (BadLocationException ignored) {}
+        // Auto-scroll to bottom
+        SwingUtilities.invokeLater(() -> {
+            feedPane.setCaretPosition(feedPane.getDocument().getLength());
+        });
     }
 
     private String formatFeed(UiEvent event) {
@@ -267,11 +413,35 @@ public final class DashboardPanel extends JPanel {
         return String.format("[%02d:%02d:%02d] %s", h, m, s, event.getMessage());
     }
 
+    private static Color feedColor(String s) {
+        if (s.contains("ACCEPTED") || s.contains("DONE") || s.contains("completed"))
+            return ACCENT_GREEN;
+        if (s.contains("REJECTED") || s.contains("full"))
+            return ACCENT_RED;
+        if (s.contains("SERVING") || s.contains("serving") || s.contains("STARTED") || s.contains("est."))
+            return ACCENT_ORANGE;
+        if (s.contains("SLEEPING") || s.contains("SHUTDOWN"))
+            return TEXT_MUTED;
+        if (s.contains("CALLED") || s.contains("arrived") || s.contains("ARRIVED"))
+            return ACCENT_BLUE;
+        return TEXT_PRIMARY;
+    }
+
+    /** Called on each EDT timer tick to keep occupied chair wait timers live. */
+    public void tickChairTimers() {
+        for (ChairSlot c : chairs) c.updateWaitingTime();
+    }
+
     // ── Buttons ───────────────────────────────────────────────────────────────
 
     private void wireButtons() {
         btnAdd.addActionListener(e -> frame.addStudent());
-        btnBurst.addActionListener(e -> new Thread(() -> frame.addBurst(5), "BurstThread").start());
+        btnBurst.addActionListener(e -> frame.addBurst(5));
+        speedSlider.addChangeListener(e -> {
+            int val = speedSlider.getValue();
+            speedLabel.setText(String.format("Service Speed: %.1fs per student", val / 1000.0));
+            controller.setServiceDurationMillis(val);
+        });
         btnReset.addActionListener(e -> {
             int r = JOptionPane.showConfirmDialog(frame,
                     "Reset the simulation? All threads will be stopped.",
@@ -347,15 +517,18 @@ public final class DashboardPanel extends JPanel {
         return l;
     }
 
-    private static JButton actionButton(String text, Color accent) {
+    /** Fix 6: Primary button — accent-coloured darker background. */
+    private static JButton primaryButton(String text, Color accent) {
         JButton b = new JButton(text);
         b.setFont(new Font("Segoe UI", Font.BOLD, 12));
         b.setBackground(accent.darker().darker());
         b.setForeground(Color.WHITE);
         b.setFocusPainted(false);
+        b.setOpaque(true);
+        b.setBorderPainted(true);
         b.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(accent.darker(), 1, true),
-                new EmptyBorder(6, 14, 6, 14)));
+                new EmptyBorder(7, 16, 7, 16)));
         b.addMouseListener(new java.awt.event.MouseAdapter() {
             public void mouseEntered(java.awt.event.MouseEvent e) { b.setBackground(accent.darker()); }
             public void mouseExited (java.awt.event.MouseEvent e) { b.setBackground(accent.darker().darker()); }
@@ -363,26 +536,71 @@ public final class DashboardPanel extends JPanel {
         return b;
     }
 
-    // ── Inner classes ─────────────────────────────────────────────────────────
+    /** Fix 6: Neutral (grey) button for Reset. */
+    private static JButton neutralButton(String text) {
+        Color base = new Color(60, 70, 100);
+        JButton b = new JButton(text);
+        b.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        b.setBackground(base);
+        b.setForeground(new Color(200, 210, 240));
+        b.setFocusPainted(false);
+        b.setOpaque(true);
+        b.setBorderPainted(true);
+        b.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(80, 95, 135), 1, true),
+                new EmptyBorder(7, 16, 7, 16)));
+        b.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseEntered(java.awt.event.MouseEvent e) { b.setBackground(base.brighter()); }
+            public void mouseExited (java.awt.event.MouseEvent e) { b.setBackground(base); }
+        });
+        return b;
+    }
 
-    /** One waiting-chair slot widget. */
+    /** Fix 6: Destructive (solid red) button for Stop. */
+    private static JButton destructiveButton(String text) {
+        Color base = new Color(180, 30, 30);
+        JButton b = new JButton(text);
+        b.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        b.setBackground(base);
+        b.setForeground(Color.WHITE);
+        b.setFocusPainted(false);
+        b.setOpaque(true);
+        b.setBorderPainted(true);
+        b.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(220, 50, 50), 1, true),
+                new EmptyBorder(7, 16, 7, 16)));
+        b.addMouseListener(new java.awt.event.MouseAdapter() {
+            public void mouseEntered(java.awt.event.MouseEvent e) { b.setBackground(new Color(210, 50, 50)); }
+            public void mouseExited (java.awt.event.MouseEvent e) { b.setBackground(base); }
+        });
+        return b;
+    }
+
+    // ── Inner class: ChairSlot (Fix 4) ────────────────────────────────────────
+
+    /**
+     * Fix 4: Compact waiting-chair widget — 100px height, no status dot.
+     * Shows Chair label + "Available" when empty; name + type + wait timer when occupied.
+     */
     private static final class ChairSlot extends JPanel {
         private final JLabel indexLabel;
         private final JLabel nameLabel;
         private final JLabel typeLabel;
-        private final JLabel statusDot;
+        private final JLabel waitingLabel;
         private boolean occupied = false;
+        private Request currentRequest = null;
+        private long    occupiedAtMillis = 0L;
 
         ChairSlot(int index) {
             setLayout(new GridBagLayout());
             setBackground(BG_CARD);
             setBorder(BorderFactory.createCompoundBorder(
                     BorderFactory.createLineBorder(BORDER_COLOR, 1, true),
-                    new EmptyBorder(10, 10, 10, 10)));
-            setPreferredSize(new Dimension(0, 120));
+                    new EmptyBorder(8, 10, 8, 10)));
+            setPreferredSize(new Dimension(0, 100));  // Fix 4: 100px, was 140px
 
             GridBagConstraints g = new GridBagConstraints();
-            g.insets = new Insets(3, 4, 3, 4);
+            g.insets = new Insets(2, 4, 2, 4);
             g.gridx = 0; g.anchor = GridBagConstraints.CENTER;
 
             indexLabel = new JLabel("Chair " + index);
@@ -390,64 +608,60 @@ public final class DashboardPanel extends JPanel {
             indexLabel.setForeground(TEXT_MUTED);
             g.gridy = 0; add(indexLabel, g);
 
-            statusDot = new JLabel("●");
-            statusDot.setFont(new Font("Segoe UI", Font.PLAIN, 28));
-            statusDot.setForeground(BORDER_COLOR);
-            g.gridy = 1; add(statusDot, g);
-
+            // Fix 4: no statusDot — directly show name/available text
             nameLabel = new JLabel("Available");
             nameLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
             nameLabel.setForeground(TEXT_MUTED);
-            g.gridy = 2; add(nameLabel, g);
+            g.gridy = 1; add(nameLabel, g);
 
             typeLabel = new JLabel("");
             typeLabel.setFont(new Font("Segoe UI", Font.PLAIN, 11));
             typeLabel.setForeground(TEXT_MUTED);
-            g.gridy = 3; add(typeLabel, g);
+            g.gridy = 2; add(typeLabel, g);
+
+            waitingLabel = new JLabel("");
+            waitingLabel.setFont(new Font("Segoe UI", Font.BOLD, 11));
+            waitingLabel.setForeground(ACCENT_BLUE);
+            waitingLabel.setVisible(false);
+            g.gridy = 3; add(waitingLabel, g);
         }
 
         void setOccupied(Request r) {
             if (!occupied) { occupied = true; repaintCard(true); }
+            if (this.currentRequest != r) {
+                this.currentRequest  = r;
+                this.occupiedAtMillis = r.getArrivalTimeMillis();
+            }
             nameLabel.setText(r.getStudentName());
+            nameLabel.setForeground(TEXT_PRIMARY);
             typeLabel.setText(r.getRequestType().getDisplayName());
-            statusDot.setForeground(ACCENT_ORANGE);
+            waitingLabel.setVisible(true);
+            updateWaitingTime();
         }
 
         void setEmpty() {
             if (occupied) { occupied = false; repaintCard(false); }
+            this.currentRequest  = null;
+            this.occupiedAtMillis = 0L;
             nameLabel.setText("Available");
+            nameLabel.setForeground(TEXT_MUTED);
             typeLabel.setText("");
-            statusDot.setForeground(BORDER_COLOR);
+            waitingLabel.setText("");
+            waitingLabel.setVisible(false);
+        }
+
+        void updateWaitingTime() {
+            if (occupied && occupiedAtMillis > 0L) {
+                long elapsedSec = Math.max(0L, (System.currentTimeMillis() - occupiedAtMillis) / 1000L);
+                waitingLabel.setText("Waiting: " + elapsedSec + "s");
+            }
         }
 
         private void repaintCard(boolean fill) {
-            setBackground(fill ? new Color(50, 40, 10) : BG_CARD);
+            setBackground(fill ? new Color(16, 30, 60) : BG_CARD);
             setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(fill ? ACCENT_ORANGE : BORDER_COLOR, fill ? 2 : 1, true),
-                    new EmptyBorder(10, 10, 10, 10)));
-        }
-    }
-
-    /** Custom renderer that colour-codes feed entries by keyword. */
-    private static final class FeedRenderer extends DefaultListCellRenderer {
-        @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value,
-                int index, boolean sel, boolean foc) {
-            JLabel l = (JLabel) super.getListCellRendererComponent(list, value, index, sel, foc);
-            String s = (String) value;
-            l.setBackground(sel ? BG_CARD2 : BG_CARD);
-            l.setForeground(feedColor(s));
-            l.setBorder(new EmptyBorder(2, 6, 2, 6));
-            return l;
-        }
-
-        private static Color feedColor(String s) {
-            if (s.contains("ACCEPTED") || s.contains("DONE"))     return ACCENT_GREEN;
-            if (s.contains("REJECTED"))                            return ACCENT_RED;
-            if (s.contains("SERVING") || s.contains("STARTED"))   return ACCENT_ORANGE;
-            if (s.contains("SLEEPING") || s.contains("SHUTDOWN"))  return TEXT_MUTED;
-            if (s.contains("CALLED") || s.contains("ARRIVED"))    return ACCENT_BLUE;
-            return TEXT_PRIMARY;
+                    BorderFactory.createLineBorder(fill ? ACCENT_BLUE : BORDER_COLOR, fill ? 2 : 1, true),
+                    new EmptyBorder(8, 10, 8, 10)));
         }
     }
 }

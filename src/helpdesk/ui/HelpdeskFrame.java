@@ -28,18 +28,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class HelpdeskFrame extends JFrame {
 
-    // Colour palette  ─────────────────────────────────────────────────────────
-    static final Color BG_DARK       = new Color(15,  17,  26);
-    static final Color BG_CARD       = new Color(28,  32,  48);
-    static final Color BG_CARD2      = new Color(36,  42,  60);
-    static final Color ACCENT_BLUE   = new Color(99, 155, 255);
-    static final Color ACCENT_GREEN  = new Color(80, 220, 140);
-    static final Color ACCENT_ORANGE = new Color(255, 170,  60);
-    static final Color ACCENT_RED    = new Color(255,  80,  80);
-    static final Color ACCENT_PURPLE = new Color(180, 130, 255);
-    static final Color TEXT_PRIMARY  = new Color(230, 235, 255);
-    static final Color TEXT_MUTED    = new Color(140, 150, 180);
-    static final Color BORDER_COLOR  = new Color(55,  65,  90);
+    // Colour palette — Navy Blue Dark (Option B)  ─────────────────────────────
+    static final Color BG_DARK       = new Color(10,  15,  40);   // deep navy
+    static final Color BG_CARD       = new Color(16,  24,  60);   // navy card
+    static final Color BG_CARD2      = new Color(22,  33,  75);   // slightly lighter navy
+    static final Color ACCENT_BLUE   = new Color(70, 140, 255);   // bright blue
+    static final Color ACCENT_GREEN  = new Color(50, 210, 120);   // green
+    static final Color ACCENT_ORANGE = new Color(255, 160,  50);  // amber
+    static final Color ACCENT_RED    = new Color(220,  60,  60);  // red
+    static final Color ACCENT_PURPLE = new Color(160, 110, 240);  // purple
+    static final Color TEXT_PRIMARY  = new Color(220, 230, 255);  // near-white w/ blue tint
+    static final Color TEXT_MUTED    = new Color(110, 130, 180);  // muted navy-blue
+    static final Color BORDER_COLOR  = new Color(40,  55, 110);   // navy border
 
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -134,6 +134,7 @@ public final class HelpdeskFrame extends JFrame {
             history.onEvent(event);
         }
         // Lightweight periodic refresh for counters / lock & semaphore widgets
+        dashboard.tickChairTimers();
         syncMonitor.periodicRefresh();
     }
 
@@ -150,18 +151,14 @@ public final class HelpdeskFrame extends JFrame {
         String id   = String.format("S%03d", n);
         String name = "Student-" + n;
         Request req = new Request(id, name, RequestType.randomType());
-        Thread  t   = new Thread(new StudentWorker(controller, req,
-                800 + (int)(Math.random() * 1500)), "Worker-" + id);
+        Thread  t   = new Thread(new StudentWorker(controller, req, 0), "Worker-" + id);
         t.setDaemon(true);
         t.start();
     }
 
-    /** Submits a burst of 5 students. */
+    /** Submits a burst of {@code count} students via the controller's staggered burst thread. */
     public void addBurst(int count) {
-        for (int i = 0; i < count; i++) {
-            addStudent();
-            try { Thread.sleep(60); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
-        }
+        controller.generateBurst(count, this::addStudent);
     }
 
     /** Shuts down backend, stops the timer, disposes the frame. */
